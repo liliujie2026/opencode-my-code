@@ -1,16 +1,17 @@
-import type {AssistantMessage, Model, OpenAIToolCall} from "./agent.ts";
+import type { Model} from "./agent.ts"
+import {type AssistantMessage, isOpenAITool, isRecord} from "./messages.ts"
 
 type ChatModelConfig = { baseUrl: string, model: string, apiKey: string };
 
 export function createChatModel(config: ChatModelConfig): Model {
 
-    let endpoint = new URL(config.baseUrl);
+    let endpoint = new URL(config.baseUrl)
 
     if (!["https:", "http:"].includes(endpoint.protocol) || endpoint.username || endpoint.password || endpoint.search || endpoint.hash) {
-        throw new Error("AGENT_BASE_URL must be an HTTP(S) API base URL without credentials, query, or fragment.");
+        throw new Error("AGENT_BASE_URL must be an HTTP(S) API base URL without credentials, query, or fragment.")
     }
 
-    endpoint.pathname = `${endpoint.pathname.replace(/[\/$]/, "")}/chat/completions`;
+    endpoint.pathname = `${endpoint.pathname.replace(/[\/]$/, "")}/chat/completions`
     let requestHeaders = new Headers(
         {
             "Content-Type": "application/json",
@@ -27,13 +28,13 @@ export function createChatModel(config: ChatModelConfig): Model {
             redirect: "error",
             signal: AbortSignal.timeout(60_000)
 
-        });
+        })
 
         if (!response.ok) {
             throw new Error(`The model API returned HTTP ${response.status}.`)
         }
 
-        let payload = await response.json();
+        let payload = await response.json()
 
         return parseAssistantResponse(payload)
     }
@@ -47,41 +48,28 @@ function parseAssistantResponse(payload: unknown): AssistantMessage {
     if (!isRecord(choice) || !isRecord(choice.message) || choice.message.role !== "assistant") {
         throw new Error("The model API response has no assistant message.")
     }
-    let finishReason = choice.finish_reason;
+    let finishReason = choice.finish_reason
     if (typeof finishReason === "string" && finishReason !== "stop" && finishReason !== "tool_calls") {
         throw new Error(`The model stopped with finish_reason ${finishReason}.`)
     }
 
-    let {role, content,tool_calls} = choice.message
+    let {role, content, refusal, tool_calls} = choice.message
 
-    if (content == null || typeof content !== "string") {
+    if (content != null && typeof content !== "string") {
         throw new Error("The model API returned invalid assistant content.")
     }
 
-
+    const refusal_reason = (typeof refusal === "string") ? refusal : null
     const assistantMessage: AssistantMessage = {
-        role, content
+        role, content: content ?? refusal_reason
     }
     if (finishReason === "tool_calls") {
         if (tool_calls == null || !Array.isArray(tool_calls) || tool_calls.length < 1 || !tool_calls.every(isOpenAITool)) {
             throw new Error("The model API returned invalid tool calls.")
         }
-        assistantMessage.toolCalls = tool_calls
+        assistantMessage.tool_calls = tool_calls
     }
 
     return assistantMessage
 
-}
-
-function isOpenAITool(toolCall: unknown): toolCall is OpenAIToolCall {
-    return isRecord(toolCall)&&
-        typeof toolCall.id=== "string"&&
-        typeof toolCall.type === "string" &&
-        isRecord(toolCall.function) &&
-        typeof toolCall.function.name === "string" &&
-        typeof toolCall.function.arguments === "string"
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-    return value != null && typeof value === "object" && !Array.isArray(value)
 }
